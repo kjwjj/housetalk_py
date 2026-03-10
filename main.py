@@ -2,44 +2,32 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from sqlalchemy import create_engine, text
-from datetime import date
 import requests
 import os
 from dotenv import load_dotenv
-
-# LangChain 관련
 from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
 from langchain.agents import AgentExecutor, create_openai_tools_agent
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain.memory import ConversationBufferMemory
-
-# OpenAI + Pinecone
 from openai import OpenAI
 from pinecone import Pinecone
 
-# -------------------------------
-# 환경 변수 & 설정
-# -------------------------------
 load_dotenv()
 
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # 혹은 ["http://localhost:5173"]
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# DB
+
 engine = create_engine(os.getenv("DATABASE_URL"))
-
-# Kakao
 KAKAO_API_KEY = os.getenv("KAKAO_API_KEY")
-
-# OpenAI & Pinecone
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
 INDEX_NAME = os.getenv("INDEX_NAME")
@@ -48,9 +36,7 @@ client = OpenAI(api_key=OPENAI_API_KEY)
 pc = Pinecone(api_key=PINECONE_API_KEY)
 index = pc.Index(INDEX_NAME)
 
-# -------------------------------
-# 요청 모델
-# -------------------------------
+
 class RecommendRequest(BaseModel):
     question: str
 
@@ -60,9 +46,7 @@ class LoanQuery(BaseModel):
     loanPeriod: float
     income: float
 
-# -------------------------------
-# Kakao 지오코딩
-# -------------------------------
+
 def geocode(query):
     headers = {"Authorization": f"KakaoAK {KAKAO_API_KEY}"}
     for url in ["https://dapi.kakao.com/v2/local/search/address.json",
@@ -74,15 +58,11 @@ def geocode(query):
             return float(doc["y"]), float(doc["x"])
     return None, None
 
-# -------------------------------
-# LangChain LLM + Memory
-# -------------------------------
+
 llm = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 memory = ConversationBufferMemory(memory_key="chat_history", return_messages=True)
 
-# -------------------------------
-# 1️⃣ 부동산 Tool 정의 (search_house, analyze_school, analyze_amenities, analyze_crime)
-# -------------------------------
+
 @tool
 def search_house(location: str, distance_m: int = 500, trade_type: str | None = None,
                  price_max: int | None = None, deposit_max: int | None = None,
@@ -112,21 +92,21 @@ def search_house(location: str, distance_m: int = 500, trade_type: str | None = 
     if trade_type:
         query_sql += " AND l.trade_type = :trade_type"
         params["trade_type"] = trade_type
-    # --- 나머지 필터 및 fetch 그대로 ---
+
     with engine.connect() as conn:
         rows = conn.execute(text(query_sql), params).fetchall()
     if not rows:
         return "조건에 맞는 매물이 없습니다."
-    response = f"📍 {distance_m}m 이내 추천 매물\n\n"
+    response = f"{distance_m}m 이내 추천 매물\n\n"
     for r in rows:
-        response += f"🏠 {r.name} ({r.type}, 방 {r.rooms}개)\n📍 {r.address}\n🎓 주변 학교 수: {r.school_count}개\n"
+        response += f"{r.name} ({r.type}, 방 {r.rooms}개)\n{r.address}\n🎓 주변 학교 수: {r.school_count}개\n"
         if r.trade_type == "MONTHLY":
-            response += f"💰 보증금 {r.deposit}만원 / 월세 {r.rent}만원\n"
+            response += f"보증금 {r.deposit}만원 / 월세 {r.rent}만원\n"
         elif r.trade_type == "JEONSE":
-            response += f"💰 전세 {r.deposit}만원\n"
+            response += f"전세 {r.deposit}만원\n"
         elif r.trade_type == "SALE":
-            response += f"💰 매매 {r.sale_price}만원\n"
-        response += f"🧾 관리비 {r.maintenance_fee}만원\n🚪 입주일 {r.available_from}\n" + "-"*30 + "\n"
+            response += f"매매 {r.sale_price}만원\n"
+        response += f"관리비 {r.maintenance_fee}만원\n입주일 {r.available_from}\n" + "-"*30 + "\n"
     return response
 
 @tool
@@ -140,7 +120,7 @@ def analyze_school(location: str, distance_m: int = 1000) -> str:
     lat, lng = geocode(location)
     if not lat:
         return "위치를 찾을 수 없습니다."
-    # --- SQL 쿼리 그대로 ---
+
     query_sql = """
         SELECT school_type, COUNT(*) as count
         FROM schools
@@ -153,7 +133,7 @@ def analyze_school(location: str, distance_m: int = 1000) -> str:
     if not rows:
         return "주변에 학교가 거의 없습니다."
     total = sum(r.count for r in rows)
-    response = f"📍 {distance_m}m 내 학군 분석\n총 학교 수: {total}개\n"
+    response = f"{distance_m}m 내 학군 분석\n총 학교 수: {total}개\n"
     for r in rows:
         response += f"{r.school_type}: {r.count}개\n"
     if total >= 6:
@@ -209,7 +189,7 @@ def analyze_crime(location: str, distance_m: int = 500) -> str:
     lat, lng = geocode(location)
     if not lat:
         return "위치를 찾을 수 없습니다."
-    # --- SQL 쿼리 그대로 ---
+
     query_crime = "SELECT crime_major, crime_minor, crime_count FROM district_crime_raw WHERE district_name = :district"
     params_crime = {"district": location.strip()}
     with engine.connect() as conn:
@@ -225,21 +205,21 @@ def analyze_crime(location: str, distance_m: int = 500) -> str:
         cctv_rows = conn.execute(text(query_cctv), params_cctv).fetchall()
     response = f"📍 {location} 치안 정보\n"
     if crime_rows:
-        response += "🔹 범죄 발생\n"
+        response += "범죄 발생\n"
         total_crimes = 0
         for r in crime_rows:
             response += f"{r.crime_major} - {r.crime_minor}: {r.crime_count}건\n"
             total_crimes += r.crime_count
         if total_crimes == 0:
-            response += "\n✅ 범죄가 거의 없는 안전한 지역입니다."
+            response += "\n범죄가 거의 없는 안전한 지역입니다."
         elif total_crimes < 5:
-            response += "\n⚠️ 범죄 발생이 적은 편입니다."
+            response += "\n범죄 발생이 적은 편입니다."
         elif total_crimes < 10:
-            response += "\n⚠️ 범죄 발생이 보통 수준입니다."
+            response += "\n범죄 발생이 보통 수준입니다."
         else:
-            response += "\n⚠️ 주의! 범죄 발생이 상대적으로 많은 지역입니다."
+            response += "\n주의! 범죄 발생이 상대적으로 많은 지역입니다."
     else:
-        response += "⚠️ 범죄 데이터는 시군구 단위에서만 조회 가능합니다.\n"
+        response += "범죄 데이터는 시군구 단위에서만 조회 가능합니다.\n"
     if cctv_rows:
         response += "\n🔹 CCTV 설치 현황\n"
         for r in cctv_rows:
@@ -248,9 +228,6 @@ def analyze_crime(location: str, distance_m: int = 500) -> str:
         response += "\nCCTV 정보 없음"
     return response
 
-# -------------------------------
-# Agent Prompt 생성
-# -------------------------------
 prompt = ChatPromptTemplate.from_messages([
     ("system", """
 너는 부동산 AI이다.
@@ -278,17 +255,13 @@ agent = create_openai_tools_agent(
 agent_executor = AgentExecutor(agent=agent, tools=[search_house, analyze_school, analyze_amenities, analyze_crime],
                                memory=memory, verbose=True)
 
-# -------------------------------
-# 2️⃣ 부동산 추천 API
-# -------------------------------
+
 @app.post("/recommend")
 def recommend(request: RecommendRequest):
     result = agent_executor.invoke({"input": request.question})
     return {"answer": result["output"]}
 
-# -------------------------------
-# 3️⃣ 대출 추천 API
-# -------------------------------
+
 def embed_text(text: str):
     response = client.embeddings.create(model="text-embedding-3-small", input=text)
     return response.data[0].embedding
@@ -306,9 +279,7 @@ def generate_answer(context: str, question: str):
     )
     return completion.choices[0].message.content
 
-# -------------------------------
-# 대출 추천 API
-# -------------------------------
+
 @app.post("/query")
 def query_loans(data: LoanQuery):
     user_text = f"금액: {data.loanAmount}, 기간: {data.loanPeriod}, 소득: {data.income}"

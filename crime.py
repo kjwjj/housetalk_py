@@ -14,7 +14,6 @@ def load_crime_csv():
         encoding="cp949"
     )
 
-    # 범죄 컬럼 제외한 나머지 전부 지역 컬럼
     district_cols = [
         col for col in df.columns
         if col not in ["범죄대분류", "범죄중분류"]
@@ -31,7 +30,7 @@ def load_crime_csv():
                 continue
 
             records.append({
-                "district_name": col.strip(),  # 예: 서울 종로구
+                "district_name": col.strip(),
                 "crime_major": row["범죄대분류"],
                 "crime_minor": row["범죄중분류"],
                 "crime_count": int(crime_value)
